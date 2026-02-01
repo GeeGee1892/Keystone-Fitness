@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { useStore } from './src/store';
 
 // Onboarding screens
@@ -20,6 +21,7 @@ import {
 // Main screens
 import { HomeScreen } from './src/screens/Home/HomeScreen';
 import { AnalyticsScreen } from './src/screens/Home/AnalyticsScreen';
+import { CaloriesScreen } from './src/screens/Calories/CaloriesScreen';
 import { ActiveWorkoutScreen } from './src/screens/Workout/ActiveWorkoutScreen';
 import { WorkoutCompleteScreen } from './src/screens/Workout/WorkoutCompleteScreen';
 import { CustomWorkoutBuilder } from './src/screens/Workout/CustomWorkoutBuilder';
@@ -27,41 +29,72 @@ import { CustomWorkoutBuilder } from './src/screens/Workout/CustomWorkoutBuilder
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 
-// Minimal tab icon component - no emojis, just text
-const TabIcon = ({ label, focused }) => {
+// Custom Tab Bar with professional icons
+const CustomTabBar = ({ state, descriptors, navigation }) => {
   return (
-    <View style={styles.tabIcon}>
-      <View style={[styles.tabDot, focused && styles.tabDotActive]} />
-      <Text style={[styles.tabLabel, focused && styles.tabLabelActive]}>{label}</Text>
+    <View style={styles.tabBarContainer}>
+      <View style={styles.tabBar}>
+        {state.routes.map((route, index) => {
+          const isFocused = state.index === index;
+          
+          const onPress = () => {
+            const event = navigation.emit({
+              type: 'tabPress',
+              target: route.key,
+              canPreventDefault: true,
+            });
+            if (!isFocused && !event.defaultPrevented) {
+              navigation.navigate(route.name);
+            }
+          };
+          
+          // Icon mapping - Ionicons
+          const iconMap = {
+            HomeTab: { active: 'home', inactive: 'home-outline', label: 'Home' },
+            CaloriesTab: { active: 'nutrition', inactive: 'nutrition-outline', label: 'Food' },
+            AnalyticsTab: { active: 'bar-chart', inactive: 'bar-chart-outline', label: 'Stats' },
+          };
+          
+          const config = iconMap[route.name] || { active: 'ellipse', inactive: 'ellipse-outline', label: 'Tab' };
+          
+          return (
+            <TouchableOpacity
+              key={route.key}
+              onPress={onPress}
+              style={[styles.tabItem, isFocused && styles.tabItemActive]}
+              activeOpacity={0.7}
+            >
+              <Ionicons 
+                name={isFocused ? config.active : config.inactive} 
+                size={22} 
+                color={isFocused ? '#10b981' : '#71717a'} 
+              />
+              <Text style={[styles.tabLabel, isFocused && styles.tabLabelActive]}>
+                {config.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
     </View>
   );
 };
 
-// Main tabs navigator - only 2 tabs now
+// Main tabs
 function MainTabs() {
   return (
     <Tab.Navigator
-      screenOptions={{
-        headerShown: false,
-        tabBarStyle: styles.tabBar,
-        tabBarShowLabel: false,
-      }}
+      tabBar={(props) => <CustomTabBar {...props} />}
+      screenOptions={{ headerShown: false }}
     >
-      <Tab.Screen 
-        name="HomeTab" 
-        component={HomeScreen}
-        options={{ tabBarIcon: ({ focused }) => <TabIcon label="Home" focused={focused} /> }}
-      />
-      <Tab.Screen 
-        name="AnalyticsTab" 
-        component={AnalyticsScreen}
-        options={{ tabBarIcon: ({ focused }) => <TabIcon label="Analytics" focused={focused} /> }}
-      />
+      <Tab.Screen name="HomeTab" component={HomeScreen} />
+      <Tab.Screen name="CaloriesTab" component={CaloriesScreen} />
+      <Tab.Screen name="AnalyticsTab" component={AnalyticsScreen} />
     </Tab.Navigator>
   );
 }
 
-// Splash/Loading screen shown during hydration
+// Splash screen
 const SplashScreen = () => (
   <View style={styles.splashContainer}>
     <Text style={styles.splashTitle}>MyGymProgram</Text>
@@ -73,30 +106,20 @@ const SplashScreen = () => (
 export default function App() {
   const { loadData, isOnboarded } = useStore();
   const [isLoading, setIsLoading] = useState(true);
-  const [isHydrated, setIsHydrated] = useState(false);
 
-  // Wait for loadData to complete before rendering navigation
   useEffect(() => {
-    const hydrate = async () => {
-      try {
-        await loadData();
-      } catch (error) {
-        console.error('Failed to load data:', error);
-      } finally {
-        setIsHydrated(true);
-        // Small delay for smooth transition
-        setTimeout(() => setIsLoading(false), 300);
-      }
+    const init = async () => {
+      await loadData();
+      setTimeout(() => setIsLoading(false), 500);
     };
-    hydrate();
+    init();
   }, []);
 
-  // Show splash screen while loading
-  if (isLoading || !isHydrated) {
+  if (isLoading) {
     return (
       <SafeAreaProvider>
-        <StatusBar style="light" />
         <SplashScreen />
+        <StatusBar style="light" />
       </SafeAreaProvider>
     );
   }
@@ -104,100 +127,92 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <NavigationContainer>
-        <StatusBar style="light" />
-        <Stack.Navigator
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: '#000' },
-            animation: 'slide_from_right',
-          }}
-          initialRouteName={isOnboarded ? 'Main' : 'Welcome'}
-        >
-          {/* Onboarding Flow */}
-          <Stack.Screen name="Welcome" component={WelcomeScreen} />
-          <Stack.Screen name="OnboardingName" component={NameScreen} />
-          <Stack.Screen name="OnboardingStats" component={StatsScreen} />
-          <Stack.Screen name="OnboardingGoal" component={GoalScreen} />
-          <Stack.Screen name="OnboardingTrainingDays" component={TrainingDaysScreen} />
-          <Stack.Screen name="OnboardingPlanReady" component={PlanReadyScreen} />
-
-          {/* Main App */}
-          <Stack.Screen name="Main" component={MainTabs} />
-          
-          {/* Workout Screens */}
-          <Stack.Screen name="ActiveWorkout" component={ActiveWorkoutScreen} />
-          <Stack.Screen 
-            name="WorkoutComplete" 
-            component={WorkoutCompleteScreen}
-            options={{ gestureEnabled: false }}
-          />
-          
-          {/* Custom Workout - now a stack screen, not a tab */}
-          <Stack.Screen 
-            name="CustomWorkout" 
-            component={CustomWorkoutBuilder}
-            options={{
-              animation: 'slide_from_bottom',
-              presentation: 'modal',
-            }}
-          />
+        <Stack.Navigator screenOptions={{ headerShown: false }}>
+          {!isOnboarded ? (
+            <>
+              <Stack.Screen name="Welcome" component={WelcomeScreen} />
+              <Stack.Screen name="Name" component={NameScreen} />
+              <Stack.Screen name="Stats" component={StatsScreen} />
+              <Stack.Screen name="Goal" component={GoalScreen} />
+              <Stack.Screen name="TrainingDays" component={TrainingDaysScreen} />
+              <Stack.Screen name="PlanReady" component={PlanReadyScreen} />
+            </>
+          ) : (
+            <>
+              <Stack.Screen name="Main" component={MainTabs} />
+              <Stack.Screen name="ActiveWorkout" component={ActiveWorkoutScreen} />
+              <Stack.Screen name="WorkoutComplete" component={WorkoutCompleteScreen} />
+              <Stack.Screen name="CustomWorkout" component={CustomWorkoutBuilder} />
+            </>
+          )}
         </Stack.Navigator>
       </NavigationContainer>
+      <StatusBar style="light" />
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  tabBar: {
-    backgroundColor: '#18181b',
-    borderTopColor: '#27272a',
-    borderTopWidth: 1,
-    height: Platform.OS === 'ios' ? 84 : 64,
-    paddingTop: 8,
-    paddingBottom: Platform.OS === 'ios' ? 28 : 8,
-  },
-  tabIcon: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  tabDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'transparent',
-  },
-  tabDotActive: {
-    backgroundColor: '#10b981',
-  },
-  tabLabel: {
-    fontSize: 12,
-    color: '#71717a',
-    fontWeight: '500',
-  },
-  tabLabelActive: {
-    color: '#fff',
-  },
-  // Splash screen styles
+  // Splash
   splashContainer: {
     flex: 1,
     backgroundColor: '#000',
-    alignItems: 'center',
     justifyContent: 'center',
+    alignItems: 'center',
   },
   splashTitle: {
-    fontSize: 28,
+    fontSize: 32,
     fontWeight: '700',
     color: '#fff',
-    marginBottom: 4,
+    marginBottom: 8,
   },
   splashSlogan: {
     fontSize: 16,
-    color: '#10b981',
-    fontWeight: '500',
-    marginBottom: 32,
+    color: '#71717a',
+    marginBottom: 24,
   },
   splashLoader: {
-    marginTop: 16,
+    marginTop: 20,
+  },
+  
+  // Tab Bar
+  tabBarContainer: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingBottom: 34,
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    backgroundColor: 'transparent',
+  },
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: '#18181b',
+    borderRadius: 20,
+    paddingVertical: 6,
+    paddingHorizontal: 6,
+    borderWidth: 1,
+    borderColor: '#27272a',
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 16,
+  },
+  tabItemActive: {
+    backgroundColor: '#27272a',
+  },
+  tabLabel: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: '#71717a',
+    marginTop: 4,
+  },
+  tabLabelActive: {
+    color: '#10b981',
+    fontWeight: '600',
   },
 });

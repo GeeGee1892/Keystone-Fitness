@@ -32,6 +32,11 @@
       "eas": {
         "projectId": "188d411d-dffc-4fcf-9624-10815da54e8c"
       }
-    }
+    },
+    "plugins": [
+  "@react-native-community/datetimepicker",
+  "expo-camera"
+]
+    
   }
 }
