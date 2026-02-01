@@ -23,45 +23,25 @@ export const CustomWorkoutBuilder = () => {
       id,
       name: data.name,
       muscles: data.muscles,
+      category: data.category,
+      media: data.media,
+      cues: data.cues,
     }));
   }, []);
   
-  // FIXED: Improved muscle filter logic
-  const muscleGroups = ['All', 'Chest', 'Back', 'Shoulders', 'Arms', 'Legs', 'Core'];
+  // Use actual folder categories from training-fit-library
+  const muscleGroups = ['All', 'Chest', 'Back', 'Shoulders', 'Legs', 'Biceps', 'Triceps', 'Abs'];
   
-  const getMuscleMatch = (muscles, filter) => {
-    if (filter === 'All') return true;
-    if (!muscles) return false;
-    
-    const musclesLower = muscles.toLowerCase();
-    
-    // Special handling for "Arms" to match biceps, triceps, and forearms
-    if (filter === 'Arms') {
-      return musclesLower.includes('bicep') || 
-             musclesLower.includes('tricep') || 
-             musclesLower.includes('forearm');
-    }
-    
-    // Special handling for "Core"
-    if (filter === 'Core') {
-      return musclesLower.includes('ab') || 
-             musclesLower.includes('core') || 
-             musclesLower.includes('oblique');
-    }
-    
-    return musclesLower.includes(filter.toLowerCase());
-  };
-  
-  // Filter exercises
+  // Filter exercises by category
   const filteredExercises = useMemo(() => {
     return allExercises.filter(ex => {
       const matchesSearch = !searchQuery || 
         ex.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         ex.muscles?.toLowerCase().includes(searchQuery.toLowerCase());
       
-      const matchesMuscle = getMuscleMatch(ex.muscles, muscleFilter);
+      const matchesCategory = muscleFilter === 'All' || ex.category === muscleFilter;
       
-      return matchesSearch && matchesMuscle;
+      return matchesSearch && matchesCategory;
     });
   }, [allExercises, searchQuery, muscleFilter]);
   

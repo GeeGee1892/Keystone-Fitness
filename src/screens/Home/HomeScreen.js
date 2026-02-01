@@ -1,536 +1,384 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  View, Text, TextInput, TouchableOpacity, ScrollView, 
-  SafeAreaView, StyleSheet, Platform, Alert 
-} from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import React, { useMemo } from 'react';
+import { View, Text, TouchableOpacity, ScrollView, SafeAreaView, StyleSheet } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useStore } from '../../store';
-import { Button } from '../../components';
 
-export const HomeScreen = () => {
-  const navigation = useNavigation();
+const COLORS = {
+  protein: '#10b981',
+  carbs: '#3b82f6',
+  fat: '#f59e0b',
+  success: '#10b981',
+  background: '#000',
+  card: '#18181b',
+  border: '#27272a',
+  textMuted: '#71717a',
+  textDim: '#52525b',
+};
+
+export const HomeScreen = ({ navigation }) => {
   const { 
     userData, 
-    addDailyCheckIn, 
-    dailyCheckIns, 
-    workoutHistory, 
-    startWorkout, 
-    getNextWorkoutType, 
-    streak, 
-    prs 
+    foodLog = [],
+    workoutHistory = [],
+    weightHistory = [],
+    prs = {},
+    streak = 0,
+    loggingStreak = 0,
   } = useStore();
-
-  const [weight, setWeight] = useState('');
-  const [hitProtein, setHitProtein] = useState(null);
-  const [showCheckIn, setShowCheckIn] = useState(true);
-  const [checkInExpanded, setCheckInExpanded] = useState(false);
-
-  const checkIns = dailyCheckIns || [];
-  const workouts = workoutHistory || [];
-
-  // Check if already checked in today
-  useEffect(() => {
-    const today = new Date();
-    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  
+  const today = new Date().toDateString();
+  const todayLog = (foodLog || []).filter(entry => 
+    new Date(entry.date).toDateString() === today
+  );
+  
+  // Today's nutrition
+  const totalCalories = todayLog.reduce((sum, entry) => sum + entry.calories, 0);
+  const totalProtein = todayLog.reduce((sum, entry) => sum + (entry.protein || 0), 0);
+  const totalCarbs = todayLog.reduce((sum, entry) => sum + (entry.carbs || 0), 0);
+  const totalFat = todayLog.reduce((sum, entry) => sum + (entry.fat || 0), 0);
+  
+  const calorieTarget = userData?.calories || 2400;
+  const proteinTarget = userData?.protein || 180;
+  const carbTarget = userData?.carbs || 200;
+  const fatTarget = userData?.fat || 80;
+  
+  const remaining = calorieTarget - totalCalories;
+  const isCutting = userData?.goal === 'cut' || userData?.goal === 'lose' || true;
+  
+  // Latest weight
+  const latestWeight = weightHistory.length > 0 
+    ? weightHistory[weightHistory.length - 1] 
+    : null;
+  
+  // Weekly challenges
+  const weeklyProgress = useMemo(() => {
+    const now = new Date();
+    const weekStart = new Date(now);
+    weekStart.setDate(now.getDate() - now.getDay());
+    weekStart.setHours(0, 0, 0, 0);
     
-    const todayCheckIn = checkIns.find(c => {
-      const checkInDate = new Date(c.date);
-      const checkInStart = new Date(
-        checkInDate.getFullYear(), 
-        checkInDate.getMonth(), 
-        checkInDate.getDate()
+    // Count workouts this week
+    const workoutsThisWeek = workoutHistory.filter(w => {
+      const date = new Date(w.date);
+      return date >= weekStart;
+    }).length;
+    
+    // Count days protein target hit
+    const daysWithProteinHit = [];
+    for (let i = 0; i < 7; i++) {
+      const checkDate = new Date(weekStart);
+      checkDate.setDate(weekStart.getDate() + i);
+      const dayStr = checkDate.toDateString();
+      
+      const dayLog = foodLog.filter(entry => 
+        new Date(entry.date).toDateString() === dayStr
       );
-      return checkInStart.getTime() === todayStart.getTime();
-    });
-    
-    if (todayCheckIn) setShowCheckIn(false);
-  }, [checkIns]);
-
-  // Format today's date
-  const formatDate = () => {
-    const today = new Date();
-    return today.toLocaleDateString('en-GB', { 
-      weekday: 'long', 
-      day: 'numeric', 
-      month: 'long' 
-    });
-  };
-
-  const handleCheckIn = () => {
-    const parsedWeight = parseFloat(weight);
-    
-    if (!weight || isNaN(parsedWeight) || parsedWeight <= 0 || parsedWeight > 300) {
-      Alert.alert('Invalid Weight', 'Please enter a valid weight (1-300 kg)');
-      return;
+      const dayProtein = dayLog.reduce((sum, e) => sum + (e.protein || 0), 0);
+      if (dayProtein >= proteinTarget) {
+        daysWithProteinHit.push(dayStr);
+      }
     }
     
-    addDailyCheckIn({ 
-      weight: parsedWeight, 
-      hitProtein: hitProtein || false, 
-      calories: null 
+    // Count days logged
+    const daysLogged = new Set(
+      foodLog
+        .filter(entry => new Date(entry.date) >= weekStart)
+        .map(entry => new Date(entry.date).toDateString())
+    ).size;
+    
+    return { workoutsThisWeek, daysWithProteinHit: daysWithProteinHit.length, daysLogged };
+  }, [workoutHistory, foodLog, proteinTarget]);
+  
+  // Recent PRs (last 7 days)
+  const recentPRs = useMemo(() => {
+    const recent = [];
+    const sevenDaysAgo = new Date();
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+    
+    Object.entries(prs).forEach(([exercise, pr]) => {
+      if (pr.date && new Date(pr.date) >= sevenDaysAgo) {
+        recent.push({ exercise, ...pr });
+      }
     });
-    setShowCheckIn(false);
-    setCheckInExpanded(false);
-    setWeight('');
-    setHitProtein(null);
-  };
-
-  const handleStartWorkout = (type) => {
-    startWorkout(type);
-    navigation.navigate('ActiveWorkout', { type });
-  };
-
-  const handleCustomWorkout = () => {
-    // Navigate to custom workout builder as a screen, not tab
-    navigation.navigate('CustomWorkout');
-  };
-
-  const suggestedType = getNextWorkoutType ? getNextWorkoutType() : 'Push';
+    return recent.slice(0, 3);
+  }, [prs]);
   
-  const DEFAULT_PROTEIN = 180;
-  const DEFAULT_CALORIES = 2200;
-  const proteinTarget = userData?.protein || DEFAULT_PROTEIN;
-
-  // Workout types without emojis
-  const workoutTypes = {
-    Push: { subtitle: 'Chest, Shoulders, Triceps', color: '#3b82f6' },
-    Pull: { subtitle: 'Back, Biceps, Forearms', color: '#8b5cf6' },
-    Legs: { subtitle: 'Quads, Hamstrings, Glutes', color: '#f97316' },
+  // Next workout
+  const getNextWorkout = () => {
+    const sequence = ['Push', 'Pull', 'Legs'];
+    if (workoutHistory.length === 0) return 'Push';
+    
+    const lastWorkout = workoutHistory[workoutHistory.length - 1];
+    const lastType = lastWorkout?.type || 'Legs';
+    const lastIndex = sequence.indexOf(lastType);
+    return sequence[(lastIndex + 1) % 3];
   };
-
-  // Weekly stats
-  const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  const weeklyWorkouts = workouts.filter(w => {
-    const workoutTime = new Date(w.date).getTime();
-    return !isNaN(workoutTime) && workoutTime > oneWeekAgo;
-  }).length;
   
-  const currentStreak = streak || 0;
-  const totalPRs = Object.keys(prs || {}).length;
-
+  const nextWorkout = getNextWorkout();
+  
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
-        {/* Date Header */}
-        <View style={styles.dateHeader}>
-          <Text style={styles.dateText}>{formatDate()}</Text>
-          {currentStreak > 0 && (
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+        {/* Header */}
+        <View style={styles.header}>
+          <View>
+            <Text style={styles.greeting}>
+              {userData?.name ? `Hey, ${userData.name}` : 'Welcome back'}
+            </Text>
+            <Text style={styles.date}>
+              {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' })}
+            </Text>
+          </View>
+          {streak > 0 && (
             <View style={styles.streakBadge}>
-              <Text style={styles.streakText}>{currentStreak} day streak</Text>
+              <Ionicons name="flame" size={16} color="#f59e0b" />
+              <Text style={styles.streakText}>{streak} day streak</Text>
             </View>
           )}
         </View>
-
-        {/* Main Workout Card - DOMINANT */}
-        <View style={styles.workoutSection}>
-          <Text style={styles.sectionLabel}>TODAY'S WORKOUT</Text>
-          <TouchableOpacity 
-            style={[styles.mainWorkoutCard, { borderColor: workoutTypes[suggestedType]?.color }]} 
-            onPress={() => handleStartWorkout(suggestedType)}
-            activeOpacity={0.8}
-          >
-            <View style={styles.mainWorkoutContent}>
-              <Text style={styles.mainWorkoutType}>{suggestedType}</Text>
-              <Text style={styles.mainWorkoutSubtitle}>
-                {workoutTypes[suggestedType]?.subtitle}
-              </Text>
+        
+        {/* Calories & Macros Card */}
+        <TouchableOpacity 
+          style={styles.calorieCard}
+          onPress={() => navigation.navigate('CaloriesTab')}
+          activeOpacity={0.8}
+        >
+          <View style={styles.calorieHeader}>
+            <Text style={styles.cardTitle}>Today's Nutrition</Text>
+            <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
+          </View>
+          
+          <View style={styles.calorieMain}>
+            <Text style={[styles.calorieValue, remaining < 0 && styles.calorieOver]}>
+              {Math.abs(remaining)}
+            </Text>
+            <Text style={styles.calorieLabel}>
+              {isCutting 
+                ? (remaining >= 0 ? 'kcal left' : 'kcal over')
+                : (remaining >= 0 ? 'kcal to go' : 'kcal surplus')}
+            </Text>
+          </View>
+          
+          <View style={styles.calorieProgress}>
+            <View style={[
+              styles.calorieProgressFill, 
+              { width: `${Math.min((totalCalories / calorieTarget) * 100, 100)}%` },
+              totalCalories > calorieTarget && styles.calorieProgressOver
+            ]} />
+          </View>
+          
+          <View style={styles.macroRow}>
+            <View style={styles.macroItem}>
+              <View style={[styles.macroDot, { backgroundColor: COLORS.protein }]} />
+              <Text style={styles.macroLabel}>Protein</Text>
+              <Text style={[styles.macroValue, { color: COLORS.protein }]}>{totalProtein}/{proteinTarget}g</Text>
             </View>
-            <View style={[styles.startButton, { backgroundColor: workoutTypes[suggestedType]?.color }]}>
-              <Text style={styles.startButtonText}>Start</Text>
+            <View style={styles.macroItem}>
+              <View style={[styles.macroDot, { backgroundColor: COLORS.carbs }]} />
+              <Text style={styles.macroLabel}>Carbs</Text>
+              <Text style={[styles.macroValue, { color: COLORS.carbs }]}>{totalCarbs}/{carbTarget}g</Text>
             </View>
-          </TouchableOpacity>
-        </View>
-
-        {/* Other Workout Options */}
-        <View style={styles.otherWorkouts}>
-          <Text style={styles.sectionLabelSmall}>Or choose</Text>
-          <View style={styles.workoutOptions}>
-            {Object.entries(workoutTypes)
-              .filter(([type]) => type !== suggestedType)
-              .map(([type, info]) => (
-                <TouchableOpacity 
-                  key={type} 
-                  style={styles.workoutOption} 
-                  onPress={() => handleStartWorkout(type)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.workoutOptionName}>{type}</Text>
-                </TouchableOpacity>
-              ))}
-            <TouchableOpacity 
-              style={[styles.workoutOption, styles.customOption]} 
-              onPress={handleCustomWorkout}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.workoutOptionName}>Custom</Text>
-            </TouchableOpacity>
+            <View style={styles.macroItem}>
+              <View style={[styles.macroDot, { backgroundColor: COLORS.fat }]} />
+              <Text style={styles.macroLabel}>Fat</Text>
+              <Text style={[styles.macroValue, { color: COLORS.fat }]}>{totalFat}/{fatTarget}g</Text>
+            </View>
+          </View>
+        </TouchableOpacity>
+        
+        {/* Weekly Challenges */}
+        <View style={styles.challengesCard}>
+          <Text style={styles.cardTitle}>Weekly Challenges</Text>
+          
+          <View style={styles.challengeRow}>
+            <View style={styles.challengeItem}>
+              <View style={styles.challengeProgress}>
+                <Text style={styles.challengeCount}>{weeklyProgress.workoutsThisWeek}</Text>
+                <Text style={styles.challengeTarget}>/4</Text>
+              </View>
+              <Text style={styles.challengeLabel}>Workouts</Text>
+              <View style={styles.challengeBar}>
+                <View style={[styles.challengeBarFill, { width: `${Math.min((weeklyProgress.workoutsThisWeek / 4) * 100, 100)}%` }]} />
+              </View>
+            </View>
+            
+            <View style={styles.challengeItem}>
+              <View style={styles.challengeProgress}>
+                <Text style={styles.challengeCount}>{weeklyProgress.daysWithProteinHit}</Text>
+                <Text style={styles.challengeTarget}>/5</Text>
+              </View>
+              <Text style={styles.challengeLabel}>Protein Days</Text>
+              <View style={styles.challengeBar}>
+                <View style={[styles.challengeBarFill, { width: `${Math.min((weeklyProgress.daysWithProteinHit / 5) * 100, 100)}%`, backgroundColor: COLORS.protein }]} />
+              </View>
+            </View>
+            
+            <View style={styles.challengeItem}>
+              <View style={styles.challengeProgress}>
+                <Text style={styles.challengeCount}>{weeklyProgress.daysLogged}</Text>
+                <Text style={styles.challengeTarget}>/7</Text>
+              </View>
+              <Text style={styles.challengeLabel}>Days Logged</Text>
+              <View style={styles.challengeBar}>
+                <View style={[styles.challengeBarFill, { width: `${Math.min((weeklyProgress.daysLogged / 7) * 100, 100)}%`, backgroundColor: COLORS.carbs }]} />
+              </View>
+            </View>
           </View>
         </View>
-
-        {/* Compact Check-in (collapsible) */}
-        {showCheckIn && (
-          <View style={styles.checkInSection}>
-            {!checkInExpanded ? (
-              <TouchableOpacity 
-                style={styles.checkInCollapsed}
-                onPress={() => setCheckInExpanded(true)}
-                activeOpacity={0.7}
-              >
-                <View style={styles.checkInCollapsedContent}>
-                  <View style={styles.checkInDot} />
-                  <Text style={styles.checkInCollapsedText}>Log today's weight</Text>
-                </View>
-                <Text style={styles.checkInArrow}>+</Text>
-              </TouchableOpacity>
-            ) : (
-              <View style={styles.checkInExpanded}>
-                <View style={styles.checkInHeader}>
-                  <Text style={styles.checkInTitle}>Daily Check-in</Text>
-                  <TouchableOpacity onPress={() => setCheckInExpanded(false)}>
-                    <Text style={styles.checkInClose}>×</Text>
-                  </TouchableOpacity>
-                </View>
-                
-                <View style={styles.checkInRow}>
-                  <Text style={styles.checkInLabel}>Weight</Text>
-                  <View style={styles.checkInInputRow}>
-                    <TextInput 
-                      style={styles.checkInInput} 
-                      value={weight} 
-                      onChangeText={setWeight} 
-                      placeholder={userData?.weight?.toString() || '85'} 
-                      placeholderTextColor="#52525b" 
-                      keyboardType="decimal-pad"
-                      maxLength={6}
-                    />
-                    <Text style={styles.checkInUnit}>kg</Text>
-                  </View>
-                </View>
-                
-                <View style={styles.checkInRow}>
-                  <Text style={styles.checkInLabel}>Hit {proteinTarget}g protein?</Text>
-                  <View style={styles.proteinToggle}>
-                    <TouchableOpacity 
-                      style={[styles.proteinBtn, hitProtein === false && styles.proteinBtnActive]} 
-                      onPress={() => setHitProtein(false)}
-                    >
-                      <Text style={[styles.proteinBtnText, hitProtein === false && styles.proteinBtnTextActive]}>No</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity 
-                      style={[styles.proteinBtn, hitProtein === true && styles.proteinBtnActiveYes]} 
-                      onPress={() => setHitProtein(true)}
-                    >
-                      <Text style={[styles.proteinBtnText, hitProtein === true && styles.proteinBtnTextActive]}>Yes</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-                
-                <TouchableOpacity 
-                  style={[styles.checkInSubmit, !weight && styles.checkInSubmitDisabled]}
-                  onPress={handleCheckIn}
-                  disabled={!weight}
-                >
-                  <Text style={styles.checkInSubmitText}>Log</Text>
-                </TouchableOpacity>
+        
+        {/* Next Workout */}
+        <TouchableOpacity 
+          style={styles.workoutCard}
+          onPress={() => navigation.navigate('ActiveWorkout', { workoutType: nextWorkout })}
+          activeOpacity={0.8}
+        >
+          <View style={styles.workoutLeft}>
+            <View style={styles.workoutIconContainer}>
+              <Ionicons name="barbell" size={24} color={COLORS.success} />
+            </View>
+            <View>
+              <Text style={styles.workoutLabel}>Next Workout</Text>
+              <Text style={styles.workoutType}>{nextWorkout} Day</Text>
+            </View>
+          </View>
+          <View style={styles.startButton}>
+            <Text style={styles.startButtonText}>Start</Text>
+            <Ionicons name="play" size={16} color="#fff" />
+          </View>
+        </TouchableOpacity>
+        
+        {/* Today's Weight */}
+        <View style={styles.weightCard}>
+          <View style={styles.weightHeader}>
+            <Ionicons name="scale-outline" size={20} color={COLORS.textMuted} />
+            <Text style={styles.cardTitle}>Today's Weight</Text>
+          </View>
+          {latestWeight ? (
+            <View style={styles.weightContent}>
+              <Text style={styles.weightValue}>{latestWeight.weight}</Text>
+              <Text style={styles.weightUnit}>kg</Text>
+              {userData?.targetWeight && (
+                <Text style={styles.weightTarget}>
+                  Target: {userData.targetWeight}kg ({(latestWeight.weight - userData.targetWeight).toFixed(1)}kg to go)
+                </Text>
+              )}
+            </View>
+          ) : (
+            <TouchableOpacity style={styles.addWeightBtn}>
+              <Ionicons name="add" size={20} color={COLORS.success} />
+              <Text style={styles.addWeightText}>Log today's weight</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+        
+        {/* Recent PRs */}
+        {recentPRs.length > 0 && (
+          <View style={styles.prsCard}>
+            <View style={styles.prsHeader}>
+              <Ionicons name="trophy-outline" size={20} color="#f59e0b" />
+              <Text style={styles.cardTitle}>Recent PRs</Text>
+            </View>
+            {recentPRs.map((pr, index) => (
+              <View key={index} style={styles.prItem}>
+                <Text style={styles.prExercise}>{pr.exercise}</Text>
+                <Text style={styles.prValue}>{pr.weight}kg x {pr.reps}</Text>
               </View>
-            )}
+            ))}
           </View>
         )}
-
-        {/* Quick Stats Row */}
-        <View style={styles.statsSection}>
-          <View style={styles.statItem}>
-            <Text style={styles.statValue}>{weeklyWorkouts}</Text>
-            <Text style={styles.statLabel}>this week</Text>
+        
+        {/* Stats Summary */}
+        <View style={styles.statsRow}>
+          <View style={styles.statCard}>
+            <Text style={styles.statValue}>{workoutHistory.length}</Text>
+            <Text style={styles.statLabel}>Total Workouts</Text>
           </View>
-          <View style={styles.statDivider} />
-          <View style={styles.statItem}>
-            <Text style={styles.statValue}>{totalPRs}</Text>
-            <Text style={styles.statLabel}>PRs</Text>
+          <View style={styles.statCard}>
+            <Text style={styles.statValue}>{Object.keys(prs).length}</Text>
+            <Text style={styles.statLabel}>PRs Set</Text>
           </View>
-          <View style={styles.statDivider} />
-          <View style={styles.statItem}>
-            <Text style={styles.statValue}>{userData?.targetWeight || 82}</Text>
-            <Text style={styles.statLabel}>kg goal</Text>
+          <View style={styles.statCard}>
+            <Text style={styles.statValue}>{loggingStreak || 0}</Text>
+            <Text style={styles.statLabel}>Log Streak</Text>
           </View>
         </View>
-
-        <View style={styles.bottomPadding} />
+        
+        <View style={{ height: 120 }} />
       </ScrollView>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#000' },
-  scrollView: { flex: 1 },
+  container: { flex: 1, backgroundColor: COLORS.background },
+  scrollContent: { paddingHorizontal: 20 },
   
-  // Date header
-  dateHeader: { 
-    paddingHorizontal: 24, 
-    paddingTop: 20, 
-    paddingBottom: 24,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  dateText: { 
-    fontSize: 15, 
-    color: '#a1a1aa',
-    fontWeight: '500',
-  },
-  streakBadge: {
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  streakText: {
-    fontSize: 12,
-    color: '#f59e0b',
-    fontWeight: '600',
-  },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', paddingTop: 16, marginBottom: 20 },
+  greeting: { fontSize: 24, fontWeight: '700', color: '#fff' },
+  date: { fontSize: 14, color: COLORS.textMuted, marginTop: 2 },
+  streakBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.card, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20 },
+  streakText: { fontSize: 12, fontWeight: '600', color: '#fff' },
   
-  // Main workout section
-  workoutSection: { 
-    paddingHorizontal: 24, 
-    marginBottom: 16,
-  },
-  sectionLabel: { 
-    fontSize: 11, 
-    fontWeight: '600', 
-    color: '#52525b', 
-    letterSpacing: 1,
-    marginBottom: 12,
-  },
-  mainWorkoutCard: { 
-    backgroundColor: '#18181b', 
-    borderRadius: 16, 
-    padding: 24, 
-    borderWidth: 2, 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    justifyContent: 'space-between' 
-  },
-  mainWorkoutContent: { flex: 1 },
-  mainWorkoutType: { 
-    fontSize: 28, 
-    fontWeight: '700', 
-    color: '#fff',
-    marginBottom: 4,
-  },
-  mainWorkoutSubtitle: { 
-    fontSize: 14, 
-    color: '#71717a',
-  },
-  startButton: { 
-    paddingHorizontal: 24, 
-    paddingVertical: 14, 
-    borderRadius: 12,
-  },
-  startButtonText: { 
-    color: '#fff', 
-    fontWeight: '600', 
-    fontSize: 15,
-  },
+  // Calorie Card
+  calorieCard: { backgroundColor: COLORS.card, borderRadius: 16, padding: 16, marginBottom: 12 },
+  calorieHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  cardTitle: { fontSize: 14, fontWeight: '600', color: '#fff' },
+  calorieMain: { alignItems: 'center', marginBottom: 12 },
+  calorieValue: { fontSize: 42, fontWeight: '700', color: '#fff' },
+  calorieOver: { color: '#ef4444' },
+  calorieLabel: { fontSize: 14, color: COLORS.textMuted },
+  calorieProgress: { height: 6, backgroundColor: COLORS.border, borderRadius: 3, overflow: 'hidden', marginBottom: 16 },
+  calorieProgressFill: { height: '100%', backgroundColor: COLORS.success, borderRadius: 3 },
+  calorieProgressOver: { backgroundColor: '#ef4444' },
   
-  // Other workouts
-  otherWorkouts: {
-    paddingHorizontal: 24,
-    marginBottom: 24,
-  },
-  sectionLabelSmall: {
-    fontSize: 12,
-    color: '#52525b',
-    marginBottom: 10,
-  },
-  workoutOptions: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  workoutOption: {
-    flex: 1,
-    backgroundColor: '#18181b',
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  customOption: {
-    borderStyle: 'dashed',
-  },
-  workoutOptionName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#a1a1aa',
-  },
+  macroRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  macroItem: { alignItems: 'center', flex: 1 },
+  macroDot: { width: 8, height: 8, borderRadius: 4, marginBottom: 4 },
+  macroLabel: { fontSize: 11, color: COLORS.textMuted, marginBottom: 2 },
+  macroValue: { fontSize: 13, fontWeight: '600' },
   
-  // Check-in section
-  checkInSection: {
-    paddingHorizontal: 24,
-    marginBottom: 24,
-  },
-  checkInCollapsed: {
-    backgroundColor: '#18181b',
-    borderRadius: 12,
-    padding: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  checkInCollapsedContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  checkInDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#f59e0b',
-  },
-  checkInCollapsedText: {
-    fontSize: 14,
-    color: '#a1a1aa',
-  },
-  checkInArrow: {
-    fontSize: 20,
-    color: '#52525b',
-    fontWeight: '300',
-  },
-  checkInExpanded: {
-    backgroundColor: '#18181b',
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  checkInHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  checkInTitle: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#fff',
-  },
-  checkInClose: {
-    fontSize: 24,
-    color: '#52525b',
-    lineHeight: 24,
-  },
-  checkInRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  checkInLabel: {
-    fontSize: 14,
-    color: '#a1a1aa',
-  },
-  checkInInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  checkInInput: {
-    backgroundColor: '#09090b',
-    borderWidth: 1,
-    borderColor: '#27272a',
-    borderRadius: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#fff',
-    width: 80,
-    textAlign: 'center',
-  },
-  checkInUnit: {
-    fontSize: 14,
-    color: '#52525b',
-    marginLeft: 8,
-  },
-  proteinToggle: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  proteinBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    backgroundColor: '#27272a',
-  },
-  proteinBtnActive: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.3)',
-  },
-  proteinBtnActiveYes: {
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
-  },
-  proteinBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#71717a',
-  },
-  proteinBtnTextActive: {
-    color: '#fff',
-  },
-  checkInSubmit: {
-    backgroundColor: '#fff',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  checkInSubmitDisabled: {
-    backgroundColor: '#27272a',
-  },
-  checkInSubmitText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#000',
-  },
+  // Challenges
+  challengesCard: { backgroundColor: COLORS.card, borderRadius: 16, padding: 16, marginBottom: 12 },
+  challengeRow: { flexDirection: 'row', marginTop: 12, gap: 10 },
+  challengeItem: { flex: 1, alignItems: 'center' },
+  challengeProgress: { flexDirection: 'row', alignItems: 'baseline' },
+  challengeCount: { fontSize: 24, fontWeight: '700', color: '#fff' },
+  challengeTarget: { fontSize: 14, color: COLORS.textDim },
+  challengeLabel: { fontSize: 11, color: COLORS.textMuted, marginTop: 2, marginBottom: 6 },
+  challengeBar: { width: '100%', height: 4, backgroundColor: COLORS.border, borderRadius: 2, overflow: 'hidden' },
+  challengeBarFill: { height: '100%', backgroundColor: COLORS.success, borderRadius: 2 },
   
-  // Stats section
-  statsSection: {
-    flexDirection: 'row',
-    backgroundColor: '#18181b',
-    marginHorizontal: 24,
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#27272a',
-  },
-  statItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  statValue: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#fff',
-    marginBottom: 2,
-  },
-  statLabel: {
-    fontSize: 12,
-    color: '#71717a',
-  },
-  statDivider: {
-    width: 1,
-    backgroundColor: '#27272a',
-    marginVertical: 4,
-  },
+  // Workout Card
+  workoutCard: { backgroundColor: COLORS.card, borderRadius: 16, padding: 16, marginBottom: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  workoutLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  workoutIconContainer: { width: 48, height: 48, borderRadius: 12, backgroundColor: COLORS.border, alignItems: 'center', justifyContent: 'center' },
+  workoutLabel: { fontSize: 12, color: COLORS.textMuted },
+  workoutType: { fontSize: 18, fontWeight: '600', color: '#fff' },
+  startButton: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: COLORS.success, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10 },
+  startButtonText: { fontSize: 14, fontWeight: '600', color: '#fff' },
   
-  bottomPadding: { height: 100 },
+  // Weight Card
+  weightCard: { backgroundColor: COLORS.card, borderRadius: 16, padding: 16, marginBottom: 12 },
+  weightHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
+  weightContent: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap' },
+  weightValue: { fontSize: 36, fontWeight: '700', color: '#fff' },
+  weightUnit: { fontSize: 18, color: COLORS.textMuted, marginLeft: 4 },
+  weightTarget: { width: '100%', fontSize: 13, color: COLORS.textMuted, marginTop: 4 },
+  addWeightBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
+  addWeightText: { fontSize: 14, color: COLORS.success },
+  
+  // PRs Card
+  prsCard: { backgroundColor: COLORS.card, borderRadius: 16, padding: 16, marginBottom: 12 },
+  prsHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
+  prItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  prExercise: { fontSize: 14, color: '#fff' },
+  prValue: { fontSize: 14, fontWeight: '600', color: '#f59e0b' },
+  
+  // Stats Row
+  statsRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
+  statCard: { flex: 1, backgroundColor: COLORS.card, borderRadius: 12, padding: 14, alignItems: 'center' },
+  statValue: { fontSize: 24, fontWeight: '700', color: '#fff' },
+  statLabel: { fontSize: 11, color: COLORS.textMuted, marginTop: 2 },
 });
 
 export default HomeScreen;

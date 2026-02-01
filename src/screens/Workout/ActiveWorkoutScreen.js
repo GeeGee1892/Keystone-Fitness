@@ -9,7 +9,7 @@ import { fmtTime, spacing, colors, radius, fontSize, fontWeight } from '../../ut
 import { exerciseDB } from '../../data';
 
 export const ActiveWorkoutScreen = ({ navigation, route }) => {
-  const { type } = route.params;
+  const { type, workoutDate: passedDate } = route.params;
   const { 
     currentExercises, 
     completeWorkout, 
@@ -29,10 +29,20 @@ export const ActiveWorkoutScreen = ({ navigation, route }) => {
   const [resting, setResting] = useState(false);
   const [restTime, setRestTime] = useState(60);
   
+  // Workout date (from Home screen or default to today)
+  const workoutDate = passedDate ? new Date(passedDate) : new Date();
+  
+  // Track last logged values per exercise for carry-over
+  const [lastLoggedValues, setLastLoggedValues] = useState({});
+  
   // Exercise swap modal state
   const [swapModalVisible, setSwapModalVisible] = useState(false);
   const [swapExerciseIndex, setSwapExerciseIndex] = useState(null);
   const [swapAlternatives, setSwapAlternatives] = useState([]);
+  
+  // Exercise info modal state
+  const [infoModalVisible, setInfoModalVisible] = useState(false);
+  const [infoExercise, setInfoExercise] = useState(null);
   
   // End workout confirmation modal (for Expo compatibility)
   const [endModalVisible, setEndModalVisible] = useState(false);
@@ -94,11 +104,20 @@ export const ActiveWorkoutScreen = ({ navigation, route }) => {
     
     setActiveEx({ ...ex, idx });
     setActiveSet(done + 1);
-    setReps('');
     
-    if (lastData && lastData.commonWeight) {
+    // Carry over from previous set in this workout, or use last session data
+    const previouslyLogged = lastLoggedValues[ex.id];
+    if (previouslyLogged) {
+      // Use values from previous set in this workout
+      setReps(previouslyLogged.reps.toString());
+      setWeight(previouslyLogged.weight.toString());
+    } else if (lastData && lastData.commonWeight) {
+      // Use last session data
+      setReps('10');
       setWeight(lastData.commonWeight.toString());
     } else {
+      // Defaults
+      setReps('10');
       setWeight('');
     }
     
@@ -132,17 +151,29 @@ export const ActiveWorkoutScreen = ({ navigation, route }) => {
     }
     
     const data = exerciseDB[activeEx.id] || { name: activeEx.name || activeEx.id };
+    
+    // Use workoutDate but keep current time for ordering
+    const logTimestamp = new Date(workoutDate);
+    const now = new Date();
+    logTimestamp.setHours(now.getHours(), now.getMinutes(), now.getSeconds());
+    
     const newLog = {
       exercise: data.name,
       exerciseId: activeEx.id,
       set: activeSet,
       reps: parsedReps,
       weight: parsedWeight,
-      timestamp: new Date().toISOString(),
+      timestamp: logTimestamp.toISOString(),
     };
     
     const newLogged = [...logged, newLog];
     setLogged(newLogged);
+    
+    // Save values for carry-over to next set
+    setLastLoggedValues(prev => ({
+      ...prev,
+      [activeEx.id]: { reps: parsedReps, weight: parsedWeight }
+    }));
     
     const newCompleted = {
       ...completedSets,
@@ -236,6 +267,15 @@ export const ActiveWorkoutScreen = ({ navigation, route }) => {
     }
   };
   
+  // Open info modal for exercise
+  const handleOpenInfo = (exerciseId) => {
+    const data = exerciseDB[exerciseId];
+    if (data) {
+      setInfoExercise({ id: exerciseId, ...data });
+      setInfoModalVisible(true);
+    }
+  };
+  
   const isComplete = (i, ex) => (completedSets[i] || 0) >= ex.sets;
   
   // Empty state
@@ -256,8 +296,31 @@ export const ActiveWorkoutScreen = ({ navigation, route }) => {
   // Get current exercise data for image
   const activeExData = activeEx ? exerciseDB[activeEx.id] : null;
   
+  // Format date for display
+  const formatDate = (date) => {
+    const today = new Date();
+    const isToday = date.toDateString() === today.toDateString();
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const isYesterday = date.toDateString() === yesterday.toDateString();
+    
+    if (isToday) return 'Today';
+    if (isYesterday) return 'Yesterday';
+    
+    return date.toLocaleDateString('en-GB', { 
+      weekday: 'short', 
+      day: 'numeric', 
+      month: 'short' 
+    });
+  };
+  
   return (
     <SafeAreaView style={styles.container}>
+      {/* Date display (selected on Home screen) */}
+      <View style={styles.dateHeader}>
+        <Text style={styles.dateHeaderText}>{formatDate(workoutDate)}</Text>
+      </View>
+      
       {/* Progress bar */}
       <View style={styles.progressSection}>
         <View style={styles.progressHeader}>
@@ -280,93 +343,117 @@ export const ActiveWorkoutScreen = ({ navigation, route }) => {
           >
             <Text style={styles.skipButtonText}>Skip Rest</Text>
           </TouchableOpacity>
-          <Text style={styles.restHint}>Tap an exercise below to continue</Text>
         </View>
       ) : activeEx ? (
-        <View style={styles.logScreen}>
-          {/* Exercise image */}
-          {activeExData?.media && (
-            <View style={styles.exerciseImageContainer}>
-              <Image 
-                source={activeExData.media} 
-                style={styles.exerciseImage}
-                resizeMode="contain"
-              />
-            </View>
-          )}
-          
-          {/* Last session badge */}
-          {lastSessionData && <LastSessionBadge lastSession={lastSessionData} />}
-          
-          {/* Progression suggestion */}
-          {suggestion && (
-            <View style={styles.suggestionBadge}>
-              <View style={styles.suggestionContent}>
-                <Text style={styles.suggestionLabel}>SUGGESTED</Text>
-                <Text style={styles.suggestionText}>{suggestion.suggestion}</Text>
-                {suggestion.reason && (
-                  <Text style={styles.suggestionReason}>{suggestion.reason}</Text>
+        /* Compact logging panel */
+        <View style={styles.logPanel}>
+          {/* Top row: Image, exercise info, cancel */}
+          <View style={styles.logPanelHeader}>
+            <TouchableOpacity onPress={() => handleOpenInfo(activeEx.id)}>
+              {activeExData?.media ? (
+                <Image 
+                  source={activeExData.media} 
+                  style={styles.logPanelImage}
+                  resizeMode="cover"
+                />
+              ) : (
+                <View style={styles.logPanelImagePlaceholder} />
+              )}
+            </TouchableOpacity>
+            
+            <View style={styles.logPanelInfo}>
+              <Text style={styles.logPanelExercise} numberOfLines={1}>
+                {exerciseDB[activeEx.id]?.name || activeEx.id}
+              </Text>
+              <Text style={styles.logPanelSet}>
+                Set {activeSet}/{activeEx.sets} • Target: {activeEx.reps}
+                {lastLoggedValues[activeEx.id] && activeSet > 1 && (
+                  `  •  Last: ${lastLoggedValues[activeEx.id].reps}×${lastLoggedValues[activeEx.id].weight}kg`
                 )}
-              </View>
-            </View>
-          )}
-          
-          <Text style={styles.setNumber}>SET {activeSet} OF {activeEx.sets}</Text>
-          <Text style={styles.exerciseName}>
-            {exerciseDB[activeEx.id]?.name || activeEx.id}
-          </Text>
-          <Text style={styles.targetReps}>Target: {activeEx.reps}</Text>
-          
-          {/* Input fields */}
-          <View style={styles.inputs}>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>REPS</Text>
-              <TextInput
-                style={styles.input}
-                value={reps}
-                onChangeText={setReps}
-                placeholder="10"
-                placeholderTextColor={colors.textDisabled}
-                keyboardType="numeric"
-                autoFocus
-              />
+              </Text>
             </View>
             
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>KG</Text>
-              <TextInput
-                style={styles.input}
-                value={weight}
-                onChangeText={setWeight}
-                placeholder="20"
-                placeholderTextColor={colors.textDisabled}
-                keyboardType="decimal-pad"
-              />
-            </View>
+            <TouchableOpacity 
+              style={styles.logPanelClose}
+              onPress={handleCancelExercise}
+            >
+              <Text style={styles.logPanelCloseText}>✕</Text>
+            </TouchableOpacity>
           </View>
           
-          <TouchableOpacity 
-            style={[styles.logButton, (!reps || !weight) && styles.logButtonDisabled]}
-            onPress={handleLog} 
-            disabled={!reps || !weight}
-          >
-            <Text style={[styles.logButtonText, (!reps || !weight) && styles.logButtonTextDisabled]}>
-              Log Set
-            </Text>
-          </TouchableOpacity>
-          
-          {/* Cancel button - FIXED */}
-          <TouchableOpacity 
-            style={styles.cancelButton}
-            onPress={handleCancelExercise}
-            hitSlop={{ top: 10, bottom: 10, left: 20, right: 20 }}
-          >
-            <Text style={styles.cancelText}>Cancel</Text>
-          </TouchableOpacity>
+          {/* Input row: Reps +/- + Weight +/- + Log button */}
+          <View style={styles.logPanelInputs}>
+            <View style={styles.logPanelReps}>
+              <Text style={styles.logPanelInputLabel}>REPS</Text>
+              <View style={styles.inputRow}>
+                <TouchableOpacity 
+                  style={styles.inputButton}
+                  onPress={() => {
+                    const current = parseInt(reps) || 10;
+                    if (current > 1) setReps((current - 1).toString());
+                  }}
+                >
+                  <Text style={styles.inputButtonText}>−</Text>
+                </TouchableOpacity>
+                <Text style={styles.inputValue}>{reps || '10'}</Text>
+                <TouchableOpacity 
+                  style={styles.inputButton}
+                  onPress={() => {
+                    const current = parseInt(reps) || 10;
+                    if (current < 30) setReps((current + 1).toString());
+                  }}
+                >
+                  <Text style={styles.inputButtonText}>+</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+            
+            <View style={styles.logPanelWeight}>
+              <Text style={styles.logPanelInputLabel}>KG</Text>
+              <View style={styles.inputRow}>
+                <TouchableOpacity 
+                  style={styles.inputButton}
+                  onPress={() => {
+                    const current = parseFloat(weight) || 0;
+                    if (current >= 2.5) setWeight((current - 2.5).toString());
+                  }}
+                >
+                  <Text style={styles.inputButtonText}>−</Text>
+                </TouchableOpacity>
+                <TextInput
+                  style={styles.inputValueEditable}
+                  value={weight}
+                  onChangeText={setWeight}
+                  placeholder="0"
+                  placeholderTextColor={colors.textDisabled}
+                  keyboardType="decimal-pad"
+                />
+                <TouchableOpacity 
+                  style={styles.inputButton}
+                  onPress={() => {
+                    const current = parseFloat(weight) || 0;
+                    setWeight((current + 2.5).toString());
+                  }}
+                >
+                  <Text style={styles.inputButtonText}>+</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+            
+            <TouchableOpacity 
+              style={[styles.logPanelButton, (!reps || !weight) && styles.logPanelButtonDisabled]}
+              onPress={handleLog} 
+              disabled={!reps || !weight}
+            >
+              <Text style={[styles.logPanelButtonText, (!reps || !weight) && styles.logPanelButtonTextDisabled]}>
+                Log
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
       ) : (
         <View style={styles.emptyLog}>
-          <Text style={styles.emptyLogText}>Tap any exercise to log a set</Text>
+          <Text style={styles.emptyLogText}>Tap any exercise to log</Text>
         </View>
       )}
       
@@ -376,45 +463,70 @@ export const ActiveWorkoutScreen = ({ navigation, route }) => {
           const data = exerciseDB[ex.id] || { name: ex.name || ex.id };
           const done = completedSets[i] || 0;
           const complete = isComplete(i, ex);
+          const isActive = activeEx && activeEx.idx === i;
           
           return (
-            <View key={i} style={[styles.exerciseItem, complete && styles.exerciseItemComplete]}>
-              <TouchableOpacity
-                style={styles.exerciseTouchable}
-                onPress={() => handleSelect(ex, i)}
-                disabled={complete}
+            <View
+              key={i}
+              style={[
+                styles.exerciseRow,
+                complete && styles.exerciseRowComplete,
+                isActive && styles.exerciseRowActive
+              ]}
+            >
+              {/* Thumbnail - opens info modal */}
+              <TouchableOpacity 
+                style={styles.thumbnailWrapper}
+                onPress={() => handleOpenInfo(ex.id)}
+                activeOpacity={0.7}
               >
-                {/* Small thumbnail */}
-                {data.media && (
+                {data.media ? (
                   <Image 
                     source={data.media} 
                     style={styles.exerciseThumbnail}
                     resizeMode="cover"
                   />
+                ) : (
+                  <View style={styles.exerciseThumbnailFallback}>
+                    <Text style={styles.thumbnailFallbackText}>{i + 1}</Text>
+                  </View>
                 )}
-                
-                <View style={[styles.exerciseBadge, complete && styles.exerciseBadgeComplete]}>
-                  <Text style={[styles.exerciseBadgeText, complete && styles.exerciseBadgeTextComplete]}>
-                    {complete ? '✓' : i + 1}
-                  </Text>
-                </View>
-                
-                <View style={styles.exerciseInfo}>
-                  <Text style={[styles.exerciseName2, complete && styles.exerciseNameComplete]}>
-                    {data.name}
-                  </Text>
-                  <Text style={styles.exerciseProgress}>{done}/{ex.sets} sets</Text>
-                </View>
+                {complete && (
+                  <View style={styles.completedOverlay}>
+                    <Text style={styles.completedCheck}>✓</Text>
+                  </View>
+                )}
               </TouchableOpacity>
               
-              {/* Swap button with text - FIXED */}
+              {/* Exercise info - taps to log */}
+              <TouchableOpacity
+                style={styles.exerciseTextArea}
+                onPress={() => !complete && handleSelect(ex, i)}
+                disabled={complete}
+                activeOpacity={complete ? 1 : 0.7}
+              >
+                <Text style={[styles.exerciseRowName, complete && styles.exerciseRowNameDone]} numberOfLines={1}>
+                  {data.name}
+                </Text>
+                <Text style={styles.exerciseRowProgress}>{done}/{ex.sets} sets</Text>
+              </TouchableOpacity>
+              
+              {/* Action buttons */}
               {!complete && (
-                <TouchableOpacity 
-                  style={styles.swapButton}
-                  onPress={() => handleOpenSwap(i)}
-                >
-                  <Text style={styles.swapButtonText}>Swap</Text>
-                </TouchableOpacity>
+                <View style={styles.exerciseActions}>
+                  <TouchableOpacity 
+                    style={styles.actionBtnInfo}
+                    onPress={() => handleOpenInfo(ex.id)}
+                  >
+                    <Text style={styles.actionBtnInfoText}>Info</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity 
+                    style={styles.actionBtnSwap}
+                    onPress={() => handleOpenSwap(i)}
+                  >
+                    <Text style={styles.actionBtnSwapText}>Swap</Text>
+                  </TouchableOpacity>
+                </View>
               )}
             </View>
           );
@@ -542,6 +654,59 @@ export const ActiveWorkoutScreen = ({ navigation, route }) => {
           </ScrollView>
         </SafeAreaView>
       </Modal>
+      
+      {/* Exercise Info Modal */}
+      <Modal
+        visible={infoModalVisible}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setInfoModalVisible(false)}
+      >
+        <SafeAreaView style={styles.infoModalContainer}>
+          <View style={styles.infoModalHeader}>
+            <TouchableOpacity 
+              style={styles.infoModalClose}
+              onPress={() => setInfoModalVisible(false)}
+            >
+              <Text style={styles.infoModalCloseText}>✕</Text>
+            </TouchableOpacity>
+            <Text style={styles.infoModalHeaderTitle}>Exercise Info</Text>
+            <View style={{ width: 44 }} />
+          </View>
+          
+          {infoExercise && (
+            <ScrollView style={styles.infoModalContent} contentContainerStyle={styles.infoModalContentContainer}>
+              {/* Large exercise image */}
+              {infoExercise.media && (
+                <View style={styles.infoImageContainer}>
+                  <Image 
+                    source={infoExercise.media}
+                    style={styles.infoImage}
+                    resizeMode="contain"
+                  />
+                </View>
+              )}
+              
+              {/* Exercise name */}
+              <Text style={styles.infoExerciseName}>{infoExercise.name}</Text>
+              
+              {/* Target muscles */}
+              <Text style={styles.infoMuscles}>{infoExercise.muscles}</Text>
+              
+              {/* Form tips */}
+              <View style={styles.infoTipsContainer}>
+                <Text style={styles.infoTipsTitle}>Form Tips</Text>
+                {infoExercise.cues && infoExercise.cues.map((cue, index) => (
+                  <View key={index} style={styles.infoTipRow}>
+                    <Text style={styles.infoTipBullet}>•</Text>
+                    <Text style={styles.infoTipText}>{cue}</Text>
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+          )}
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -550,6 +715,81 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,
+  },
+  // Date header styles
+  dateHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: spacing.md,
+    gap: spacing.xs,
+  },
+  dateHeaderText: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
+    color: colors.textPrimary,
+  },
+  dateHeaderHint: {
+    fontSize: fontSize.xs,
+    color: colors.textTertiary,
+  },
+  // Date picker modal styles
+  datePickerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: spacing.xl,
+  },
+  datePickerContainer: {
+    backgroundColor: colors.card,
+    borderRadius: radius.xl,
+    padding: spacing.lg,
+    width: '100%',
+    maxWidth: 320,
+  },
+  datePickerTitle: {
+    fontSize: fontSize.lg,
+    fontWeight: fontWeight.semibold,
+    color: colors.textPrimary,
+    textAlign: 'center',
+    marginBottom: spacing.lg,
+  },
+  dateOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    marginBottom: spacing.xs,
+  },
+  dateOptionSelected: {
+    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+  },
+  dateOptionText: {
+    fontSize: fontSize.base,
+    color: colors.textPrimary,
+  },
+  dateOptionTextSelected: {
+    color: colors.primary,
+    fontWeight: fontWeight.semibold,
+  },
+  dateOptionCheck: {
+    fontSize: fontSize.base,
+    color: colors.primary,
+    fontWeight: fontWeight.bold,
+  },
+  datePickerCancel: {
+    marginTop: spacing.md,
+    paddingVertical: spacing.md,
+    alignItems: 'center',
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  datePickerCancelText: {
+    fontSize: fontSize.base,
+    color: colors.textTertiary,
   },
   progressSection: {
     paddingHorizontal: spacing.xxl,
@@ -583,9 +823,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   restScreen: {
-    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingVertical: spacing.xxl,
     paddingHorizontal: spacing.xxl,
   },
   restLabel: {
@@ -741,7 +981,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.base,
   },
   emptyLog: {
-    flex: 1,
+    paddingVertical: spacing.xxl,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -749,82 +989,235 @@ const styles = StyleSheet.create({
     color: colors.textTertiary,
     fontSize: fontSize.base,
   },
-  exerciseList: {
-    maxHeight: '45%',
-    paddingHorizontal: spacing.xl,
-    borderTopWidth: 1,
-    borderTopColor: colors.card,
+  // Compact log panel styles
+  logPanel: {
+    backgroundColor: colors.card,
+    marginHorizontal: spacing.md,
+    marginVertical: spacing.md,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
-  exerciseItem: {
+  logPanelHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: spacing.md,
+  },
+  logPanelImage: {
+    width: 48,
+    height: 48,
+    borderRadius: radius.md,
+    backgroundColor: colors.elevated,
+  },
+  logPanelImagePlaceholder: {
+    width: 48,
+    height: 48,
+    borderRadius: radius.md,
+    backgroundColor: colors.elevated,
+  },
+  logPanelInfo: {
+    flex: 1,
+    marginLeft: spacing.md,
+  },
+  logPanelExercise: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
+    color: colors.textPrimary,
+  },
+  logPanelSet: {
+    fontSize: fontSize.sm,
+    color: colors.textTertiary,
+    marginTop: 2,
+  },
+  logPanelClose: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logPanelCloseText: {
+    fontSize: fontSize.lg,
+    color: colors.textTertiary,
+  },
+  logPanelInputs: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: spacing.sm,
+  },
+  logPanelReps: {
+    flex: 1,
+  },
+  logPanelInputLabel: {
+    fontSize: fontSize.xs,
+    color: colors.textDisabled,
+    fontWeight: fontWeight.semibold,
+    letterSpacing: 0.5,
+    marginBottom: spacing.xs,
+    textAlign: 'center',
+  },
+  // Unified input row for +/- buttons
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.elevated,
+    borderRadius: radius.md,
+    height: 48,
+  },
+  inputButton: {
+    width: 44,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inputButtonText: {
+    fontSize: 24,
+    fontWeight: fontWeight.bold,
+    color: colors.textTertiary,
+  },
+  inputValue: {
+    flex: 1,
+    fontSize: fontSize.xl,
+    fontWeight: fontWeight.bold,
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+  inputValueEditable: {
+    flex: 1,
+    fontSize: fontSize.xl,
+    fontWeight: fontWeight.bold,
+    color: colors.textPrimary,
+    textAlign: 'center',
+    paddingVertical: 0,
+  },
+  logPanelWeight: {
+    flex: 1,
+  },
+  logPanelButton: {
+    backgroundColor: colors.primary,
+    borderRadius: radius.md,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logPanelButtonDisabled: {
+    backgroundColor: colors.elevated,
+  },
+  logPanelButtonText: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
+    color: '#fff',
+  },
+  logPanelButtonTextDisabled: {
+    color: colors.textDisabled,
+  },
+  exerciseList: {
+    flex: 1,
+    paddingHorizontal: spacing.lg,
+  },
+  // New cleaner exercise row styles
+  exerciseRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: spacing.md,
+    paddingHorizontal: spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: colors.card,
   },
-  exerciseTouchable: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
+  exerciseRowComplete: {
+    opacity: 0.45,
   },
-  exerciseItemComplete: {
-    opacity: 0.4,
+  exerciseRowActive: {
+    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+    borderRadius: radius.md,
+    marginHorizontal: -spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderBottomColor: 'transparent',
+  },
+  thumbnailWrapper: {
+    position: 'relative',
+    marginRight: spacing.md,
   },
   exerciseThumbnail: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.sm,
+    width: 44,
+    height: 44,
+    borderRadius: radius.md,
     backgroundColor: colors.elevated,
   },
-  exerciseBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: radius.sm,
+  exerciseThumbnailFallback: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.md,
     backgroundColor: colors.elevated,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  exerciseBadgeComplete: {
-    backgroundColor: colors.primary,
-  },
-  exerciseBadgeText: {
-    color: colors.textTertiary,
-    fontSize: fontSize.sm,
-    fontWeight: fontWeight.semibold,
-  },
-  exerciseBadgeTextComplete: {
-    color: colors.background,
-  },
-  exerciseInfo: {
-    flex: 1,
-  },
-  exerciseName2: {
-    color: colors.textPrimary,
+  thumbnailFallbackText: {
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
+    color: colors.textTertiary,
+  },
+  completedOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(16, 185, 129, 0.9)',
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  completedCheck: {
+    color: '#fff',
+    fontSize: fontSize.lg,
+    fontWeight: fontWeight.bold,
+  },
+  exerciseTextArea: {
+    flex: 1,
+    marginRight: spacing.sm,
+  },
+  exerciseRowName: {
+    fontSize: fontSize.base,
+    fontWeight: fontWeight.semibold,
+    color: colors.textPrimary,
     marginBottom: 2,
   },
-  exerciseNameComplete: {
-    color: colors.textTertiary,
+  exerciseRowNameDone: {
     textDecorationLine: 'line-through',
+    color: colors.textTertiary,
   },
-  exerciseProgress: {
-    color: colors.textDisabled,
+  exerciseRowProgress: {
     fontSize: fontSize.sm,
+    color: colors.textDisabled,
   },
-  // Swap button with text
-  swapButton: {
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
+  exerciseActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  actionBtnInfo: {
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.sm,
     borderRadius: radius.sm,
     backgroundColor: colors.elevated,
-    marginLeft: spacing.sm,
   },
-  swapButtonText: {
-    color: colors.textTertiary,
-    fontSize: fontSize.sm,
+  actionBtnInfoText: {
+    fontSize: fontSize.xs,
     fontWeight: fontWeight.medium,
+    color: colors.textTertiary,
+  },
+  actionBtnSwap: {
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.sm,
+    backgroundColor: colors.elevated,
+  },
+  actionBtnSwapText: {
+    fontSize: fontSize.xs,
+    fontWeight: fontWeight.medium,
+    color: colors.textTertiary,
   },
   bottomBar: {
     padding: spacing.lg,
@@ -969,6 +1362,95 @@ const styles = StyleSheet.create({
     fontSize: fontSize.xl,
     color: colors.primary,
     marginLeft: spacing.md,
+  },
+  // Info Modal styles
+  infoModalContainer: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  infoModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.card,
+  },
+  infoModalClose: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  infoModalCloseText: {
+    fontSize: fontSize.xl,
+    color: colors.textTertiary,
+  },
+  infoModalHeaderTitle: {
+    fontSize: fontSize.lg,
+    fontWeight: fontWeight.semibold,
+    color: colors.textPrimary,
+  },
+  infoModalContent: {
+    flex: 1,
+  },
+  infoModalContentContainer: {
+    padding: spacing.xxl,
+    alignItems: 'center',
+  },
+  infoImageContainer: {
+    width: 280,
+    height: 280,
+    borderRadius: radius.lg,
+    backgroundColor: colors.card,
+    marginBottom: spacing.xxl,
+    overflow: 'hidden',
+  },
+  infoImage: {
+    width: '100%',
+    height: '100%',
+  },
+  infoExerciseName: {
+    fontSize: fontSize.xxl,
+    fontWeight: fontWeight.bold,
+    color: colors.textPrimary,
+    textAlign: 'center',
+    marginBottom: spacing.sm,
+  },
+  infoMuscles: {
+    fontSize: fontSize.base,
+    color: colors.primary,
+    textAlign: 'center',
+    marginBottom: spacing.xxl,
+  },
+  infoTipsContainer: {
+    width: '100%',
+    backgroundColor: colors.card,
+    borderRadius: radius.lg,
+    padding: spacing.xl,
+  },
+  infoTipsTitle: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
+    color: colors.textPrimary,
+    marginBottom: spacing.lg,
+  },
+  infoTipRow: {
+    flexDirection: 'row',
+    marginBottom: spacing.md,
+  },
+  infoTipBullet: {
+    fontSize: fontSize.base,
+    color: colors.primary,
+    marginRight: spacing.md,
+    width: 16,
+  },
+  infoTipText: {
+    flex: 1,
+    fontSize: fontSize.base,
+    color: colors.textSecondary,
+    lineHeight: 22,
   },
 });
 
